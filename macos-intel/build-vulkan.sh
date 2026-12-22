@@ -52,6 +52,15 @@ if [[ -n "$SDK" ]]; then
   # setup-env.sh, which is not safe to source under 'set -u'.
   export VULKAN_SDK="$SDK"
   export PATH="$SDK/bin:$PATH"
+  # Link the plain loader library, not the SDK's vulkan.framework (which CMake
+  # prefers but which the built programs then cannot locate at run time), and
+  # record the SDK's lib folder in the binaries so they start without help.
+  [[ -f "$SDK/lib/libvulkan.dylib" ]] || die "libvulkan.dylib not found in $SDK/lib"
+  EXTRA_CMAKE_ARGS+=(
+    "-DVulkan_INCLUDE_DIR=$SDK/include"
+    "-DVulkan_LIBRARY=$SDK/lib/libvulkan.dylib"
+    "-DCMAKE_BUILD_RPATH=$SDK/lib"
+  )
   LIBDIR="$SDK/lib"
   LIBVAR="DYLD_LIBRARY_PATH"
 elif command -v brew >/dev/null 2>&1 && brew --prefix molten-vk >/dev/null 2>&1; then
