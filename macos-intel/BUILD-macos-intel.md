@@ -1,237 +1,252 @@
-# GPU-accelerated local LLMs on Intel Macs (AMD GPU) — Metal + Vulkan
+# GPU-accelerated local LLMs on Intel Macs (AMD GPU): Vulkan and Metal
 
-This kit gets **llama.cpp** — the same inference engine LM Studio wraps — running
-with **GPU acceleration on an Intel Mac with an AMD GPU** (e.g. the Radeon Pro
-5600M in the 16″ MacBook Pro 2019). You get two interchangeable engine builds
-plus a chat WebUI:
+This kit builds **llama.cpp**, the inference engine LM Studio wraps, with GPU
+acceleration on an **Intel Mac with an AMD GPU**. You get two interchangeable
+engine builds, a chat WebUI, and a small panel for switching between them. It
+needs no Homebrew and no admin rights.
 
-| Backend | How | Recommendation |
-|---|---|---|
-| **Metal** | llama.cpp's native macOS backend — works on AMD dGPUs too, not just Apple Silicon | **Primary.** ~1.9× faster prompt processing than Vulkan on Intel Mac + AMD ([benchmark](https://github.com/ggml-org/llama.cpp/discussions/19187)) |
-| **Vulkan** | via MoltenVK (Vulkan→Metal translation layer) | Alternative / comparison. **Pinned to `b8142`** — see [Why Vulkan is pinned](#why-the-vulkan-build-is-pinned-to-b8142) |
+It was built and tested on a 2019 16-inch MacBook Pro (8-core Core i9, Radeon
+Pro 5600M 8 GB, macOS 15.7.3). Measured there with a small test model
+(Qwen2.5-1.5B-Instruct Q4_K_M, `llama-bench`, tokens per second):
+
+| Backend | Reading a prompt (pp512) | Generating (tg128) | |
+|---|---:|---:|---|
+| **Vulkan** (via MoltenVK) | 1054 | 117 | Recommended |
+| **Metal** | 154 | 87 | Works, with two settings the launcher applies for you |
+| CPU only | 208 | 26 | For comparison |
+
+Larger models are slower on every backend. Run `./selftest.sh` to measure the
+model you actually use.
 
 > **Why not LM Studio itself?** LM Studio on macOS
 > [requires Apple Silicon](https://lmstudio.ai/docs/app/system-requirements).
-> The `lms` CLI and `lmstudio-js` (this repo and its sibling) are pure
-> TypeScript *clients* for the closed-source desktop app — they contain no
-> inference code, so there is nothing in them to "compile for Intel". The
-> engine has to come from llama.cpp directly, which is what this kit builds.
+> The `lms` CLI and `lmstudio-js` (this repo and its sibling) are TypeScript
+> *clients* for the closed-source desktop app. They contain no inference code,
+> so there is nothing in them to compile for Intel. The engine has to come from
+> llama.cpp directly, which is what this kit builds.
 
 ## Contents
 
 ```
 macos-intel/
-├── BUILD-macos-intel.md   ← you are here
-├── build-metal.sh         ← builds llama.cpp with the Metal backend (latest)
-├── build-vulkan.sh        ← builds llama.cpp with Vulkan/MoltenVK (pinned b8142)
-├── llama.sh               ← launcher: ./llama.sh metal|vulkan [server args]
-└── llamactl.py            ← local GUI panel to switch backends & models
+├── BUILD-macos-intel.md   this guide
+├── get-cmake.sh           installs a private copy of CMake (skip if you have cmake)
+├── get-vulkan-sdk.sh      installs the LunarG Vulkan SDK with MoltenVK
+├── build-vulkan.sh        builds llama.cpp with the Vulkan backend
+├── build-metal.sh         builds llama.cpp with the Metal backend
+├── llama.sh               launcher: ./llama.sh vulkan|metal [server options]
+├── selftest.sh            checks a backend's output is correct, and its speed
+├── llamactl.py            local web panel to switch backends and models
+└── common.sh              shared settings, including the tested llama.cpp release
 ```
 
 Everything is built into a workspace at `~/llama-macos-intel/` (override with
 `LLAMA_WORKSPACE`). Models go in `~/llama-macos-intel/models/`.
 
-## Quick start (TL;DR)
+## Quick start
 
 ```bash
-# 0. One-time prerequisites
-xcode-select --install          # if you don't have the Command Line Tools yet
-brew install cmake
+cd macos-intel
+./get-cmake.sh            # skip if `cmake --version` already works
+./get-vulkan-sdk.sh       # ~400 MB download, 2.6 GB installed
+./build-vulkan.sh         # a few minutes
 
-# 1. Build the Metal engine (recommended first — no extra dependencies)
-./build-metal.sh
+# put a .gguf model in ~/llama-macos-intel/models/  (see "Get a model")
 
-# 2. Drop a .gguf model into ~/llama-macos-intel/models/  (see "Get a model")
-
-# 3. Run it — chat WebUI appears at http://127.0.0.1:8080
-./llama.sh metal -m ~/llama-macos-intel/models/<your-model>.gguf
+./selftest.sh vulkan      # confirms correct output and prints the speed
+./llama.sh vulkan -m ~/llama-macos-intel/models/<your-model>.gguf
 ```
 
-Then, optionally, build the Vulkan variant (`./build-vulkan.sh`) and use the
-switcher GUI (`python3 llamactl.py`) to flip between the two.
+Then open <http://127.0.0.1:8080> for the chat WebUI. To build the Metal
+variant as well, run `./build-metal.sh`.
 
 ## 1. Prerequisites
 
-- Intel Mac with an AMD GPU, macOS 13 Ventura or newer recommended
-  (Metal 3 support for the Radeon Pro 5000/6000 series).
-- **Xcode Command Line Tools**: `xcode-select --install`
-- **Homebrew** ([brew.sh](https://brew.sh)) and **cmake**: `brew install cmake`
-- ~3 GB free disk for sources/builds, plus room for models (4–8 GB each).
+- An Intel Mac with an AMD GPU. Tested on macOS 15.7.3 only.
+- **Xcode** or the **Command Line Tools** (`xcode-select --install`).
+- **CMake**: `./get-cmake.sh` downloads a checksum-verified copy into the
+  workspace. If you use Homebrew, `brew install cmake` works too.
+- Disk space: about 3.5 GB for the tools and builds, plus your models.
 
-## 2. Build the Metal engine (recommended)
+## 2. Build the Vulkan engine (recommended)
+
+```bash
+./get-vulkan-sdk.sh
+./build-vulkan.sh
+./llama.sh vulkan --list-devices
+```
+
+`get-vulkan-sdk.sh` installs the LunarG Vulkan SDK into `~/VulkanSDK/<version>/`:
+only the core SDK and the MoltenVK driver, nothing system-wide. It verifies the
+download against LunarG's published checksum, and it accepts the SDK licence
+terms on your behalf (they are kept in the `Licenses` folder of the install).
+If you prefer Homebrew, `brew install molten-vk vulkan-headers vulkan-loader
+shaderc glslang` is detected instead.
+
+macOS has no native Vulkan. MoltenVK translates Vulkan calls to Metal, and on
+this hardware llama.cpp's Vulkan backend running through that translation is
+considerably faster than its native Metal backend.
+
+`--list-devices` should show your AMD card, for example
+`Vulkan0: AMD Radeon Pro 5600M (8176 MiB, 8176 MiB free)`. It will also show
+the Intel integrated GPU. llama.cpp spreads a model across every device it
+finds, which is much slower than using the AMD card alone, so the launcher
+selects the non-Intel device for you. Pass `--device <name>` to choose
+yourself.
+
+## 3. Build the Metal engine (optional)
 
 ```bash
 ./build-metal.sh
-```
-
-That's it — Metal is llama.cpp's default backend on macOS and needs no extra
-dependencies. The script clones llama.cpp (upstream `master` by default) into
-`~/llama-macos-intel/src-metal/` and builds it.
-
-Despite the common assumption, Metal here is **not** Apple-Silicon-only: that's
-true of Apple's MLX framework, but llama.cpp's Metal backend runs on AMD dGPUs
-in Intel Macs, and recent releases specifically improved AMD performance
-(Apple-first `simdgroup` matrix paths are automatically disabled on AMD).
-
-Verify the GPU is seen:
-
-```bash
 ./llama.sh metal --list-devices
 ```
 
-You should see your AMD GPU listed as a Metal device.
+Metal needs no extra downloads. It is slower than Vulkan here, mainly at
+reading prompts, because llama.cpp's fast Metal matrix kernels only exist for
+Apple GPUs.
 
-Options (environment variables): `LLAMA_METAL_REF` to pin a tag (e.g. a
-`bXXXX` release), `LLAMA_REPO` to build from a fork instead of upstream, e.g.
-`LLAMA_REPO=https://github.com/CAND3REL/llama.cpp ./build-metal.sh`.
+### What the launcher fixes for Metal on Intel Macs
 
-## 3. Build the Vulkan engine (alternative, pinned)
+llama.cpp's Metal backend has two problems on an Intel Mac with a discrete
+GPU. Both were measured on the Radeon Pro 5600M, in the March 2026 release
+`b8142` and in December 2026 master:
 
-### Why the Vulkan build is pinned to `b8142`
+1. **The output is garbage.** The backend dispatches GPU work concurrently and
+   AMD's Metal driver does not keep the required ordering. Setting
+   `GGML_METAL_CONCURRENCY_DISABLE=1` gives output identical to the CPU's.
+2. **It is slower than the CPU** (4.6 tokens/s generating, against 26 on the
+   CPU). Model weights are memory-mapped by default, which is free on Apple
+   Silicon's unified memory, but on a discrete card they stay in system RAM
+   and are re-sent to the card on every step. Loading them into VRAM
+   (`--load-mode none`; `--no-mmap` in older versions) gives 87 tokens/s.
 
-llama.cpp builds **after `b8142`** have a known regression that makes the
-Vulkan backend on Intel Macs produce gibberish output. The affected-hardware
-list **explicitly includes the Radeon Pro 5600M**:
-
-- Regression report (last good: `b8142`): [ggml-org/llama.cpp#20029](https://github.com/ggml-org/llama.cpp/issues/20029)
-- Gibberish on Intel Macs, multiple AMD GPUs incl. 5600M: [ggml-org/llama.cpp#20104](https://github.com/ggml-org/llama.cpp/issues/20104)
-
-`build-vulkan.sh` therefore checks out tag `b8142`. Once the issues above are
-closed upstream, unpin with:
-
-```bash
-LLAMA_VULKAN_REF=master ./build-vulkan.sh
-```
-
-### Install a Vulkan toolchain (pick one)
-
-**Option A — LunarG Vulkan SDK (recommended):**
-
-1. Download the macOS SDK from <https://vulkan.lunarg.com/sdk/home> and install
-   it (default location: `~/VulkanSDK/<version>/`). It bundles MoltenVK and the
-   `glslc` shader compiler — everything the build needs.
-2. No further setup required — `build-vulkan.sh` finds and sources the SDK's
-   `setup-env.sh` automatically.
-
-**Option B — Homebrew:**
+`llama.sh`, `selftest.sh` and `llamactl.py` apply both settings automatically
+on Intel Macs. If you run a program from `src-metal/build/bin/` directly, set
+them yourself:
 
 ```bash
-brew install molten-vk vulkan-headers vulkan-loader shaderc glslang
+GGML_METAL_CONCURRENCY_DISABLE=1 ~/llama-macos-intel/src-metal/build/bin/llama-cli \
+  --load-mode none -m <model>.gguf
 ```
 
-`build-vulkan.sh` detects this automatically if no LunarG SDK is present.
-
-### Build
-
-```bash
-./build-vulkan.sh
-```
-
-This clones llama.cpp at `b8142` into `~/llama-macos-intel/src-vulkan/`, builds
-with `-DGGML_VULKAN=1 -DGGML_METAL=OFF` (Metal off so this binary is purely
-Vulkan), and writes `~/llama-macos-intel/env-vulkan.sh` with the MoltenVK
-driver environment (`VK_ICD_FILENAMES` etc.) that the launcher sources for you.
-
-Verify the GPU is seen through MoltenVK:
-
-```bash
-./llama.sh vulkan --list-devices     # expect something like: Vulkan0: AMD Radeon Pro 5600M
-```
+Set `LLAMA_INTEL_METAL_FIXES=0` to stop the launcher applying them.
 
 ## 4. Get a model
 
-Put `.gguf` files in `~/llama-macos-intel/models/`. For the 5600M's **8 GB of
-VRAM**, the sweet spot is **7–8B models at Q4** quantization (≈4.5–5 GB, fully
-GPU-resident). Examples:
+Put `.gguf` files in `~/llama-macos-intel/models/`. Two that are known to
+download cleanly:
 
 ```bash
-# Download with the built-in downloader (fetches from Hugging Face, then serves):
-./llama.sh metal -hf bartowski/Meta-Llama-3.1-8B-Instruct-GGUF:Q4_K_M
+cd ~/llama-macos-intel/models
 
-# ...or download any .gguf from huggingface.co in your browser and drop it into
-# ~/llama-macos-intel/models/
+# Small test model, 1.1 GB (the one used for the numbers above)
+curl -fL -O https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+
+# A general-purpose 8B model, 4.9 GB
+curl -fL -O https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf
 ```
 
-Rough sizing for 8 GB VRAM: 7–8B @ Q4 → fully offloaded (fast); 13–14B @ Q4 →
-partial offload (set GPU layers ~28–32 instead of 999); bigger → CPU-heavy,
-not recommended.
+Any GGUF from Hugging Face works. With 8 GB of VRAM, a 7B to 8B model at Q4
+quantization (about 4.5 to 5 GB) should fit entirely on the card with room for
+the context. Larger models need some layers left on the CPU (`-ngl 30` instead
+of the default 999) and will be slower. This sizing is arithmetic, not a
+measurement: only the small test model has been benchmarked with this kit.
 
-## 5. Run it — the chat WebUI
-
-`llama-server` serves an OpenAI-compatible API **and a built-in chat WebUI**:
+## 5. Run it
 
 ```bash
-./llama.sh metal  -m ~/llama-macos-intel/models/<model>.gguf   # Metal
-./llama.sh vulkan -m ~/llama-macos-intel/models/<model>.gguf   # Vulkan
+./llama.sh vulkan -m ~/llama-macos-intel/models/<model>.gguf
+./llama.sh metal  -m ~/llama-macos-intel/models/<model>.gguf
 ```
 
-Open **<http://127.0.0.1:8080>** for the chat UI. The launcher adds sensible
-defaults (`--host 127.0.0.1 --port 8080 -ngl 999` = offload all layers); any
-extra flags you pass go straight to `llama-server` (e.g. `-c 16384` for a
-bigger context, `--port 9090`, `-ngl 30` for partial offload).
+Open **<http://127.0.0.1:8080>** for the chat WebUI. The same server also
+speaks the OpenAI-compatible API on that port.
 
-## 6. Switching between Metal and Vulkan
+The launcher adds these defaults unless you pass your own:
+`--host 127.0.0.1 --port 8080 -ngl 999 -c 8192` (all layers on the GPU, an
+8192-token context). Everything else you pass goes straight to `llama-server`,
+for example `-c 16384` or `--port 9090`.
 
-The backend is baked in when `llama-server` starts, so the chat WebUI itself
-can't switch it — the switch lives one level up. Two ways:
+The first second or so after each start is slow while the GPU compiles its
+shaders.
 
-**CLI:** stop the server (Ctrl-C) and relaunch with the other backend:
+## 6. Switching between Vulkan and Metal
 
-```bash
-./llama.sh vulkan -m <model>.gguf    # was metal, now vulkan
-```
+The backend is fixed when `llama-server` starts, so the chat WebUI cannot
+switch it. The switch sits one level up.
 
-**GUI (recommended):** run the control panel —
+**In the browser:** run the control panel and open **<http://127.0.0.1:8090>**.
 
 ```bash
 python3 llamactl.py
 ```
 
-Open **<http://127.0.0.1:8090>**: pick *Metal* or *Vulkan* with radio buttons,
-choose a model from the dropdown, set GPU layers/context, and hit
-**Start / Switch** — it restarts `llama-server` on the chosen backend and links
-you to the chat WebUI. It also shows live server logs, which is handy for
-confirming GPU offload (look for lines mentioning your GPU during model load).
+Pick a backend and a model, set GPU layers and context, and press
+**Start / Switch**. It restarts `llama-server` on the chosen backend, links to
+the chat WebUI, and shows the server log.
 
-## 7. Benchmark Metal vs Vulkan on your machine
+**On the command line:** stop the server with Ctrl-C and start it again with
+the other backend name.
 
-Both builds include `llama-bench`:
+## 7. Check that it works
 
 ```bash
-~/llama-macos-intel/src-metal/build/bin/llama-bench  -m ~/llama-macos-intel/models/<model>.gguf
-source ~/llama-macos-intel/env-vulkan.sh
-~/llama-macos-intel/src-vulkan/build/bin/llama-bench -m ~/llama-macos-intel/models/<model>.gguf
+./selftest.sh vulkan
+./selftest.sh metal
 ```
 
-Expected (based on [Intel Mac + AMD results](https://github.com/ggml-org/llama.cpp/discussions/19187)):
-Metal ≈1.9× faster at prompt processing (`pp512`), token generation (`tg128`)
-roughly equal. Trust your own numbers over anyone else's.
+A GPU backend can fail silently: it runs, reports the GPU, and produces
+fluent-looking garbage. The self-test runs a short deterministic generation
+with the launcher's settings, checks the answer, and then prints `llama-bench`
+speeds. Run it after every build, and whenever you change the llama.cpp
+version, macOS, or the Vulkan SDK.
 
-## 8. Troubleshooting
+## 8. Versions and updating
 
-- **Vulkan output is gibberish** — you're on a build newer than `b8142`.
-  Re-run `./build-vulkan.sh` (which re-pins), and watch
-  [#20029](https://github.com/ggml-org/llama.cpp/issues/20029) for the fix.
-- **`--list-devices` shows no GPU (Vulkan)** — the MoltenVK driver isn't found.
-  `source ~/llama-macos-intel/env-vulkan.sh` and check `VK_ICD_FILENAMES`
-  points at an existing `MoltenVK_icd.json`. LunarG SDK users: re-run
-  `source ~/VulkanSDK/<version>/setup-env.sh` then retry.
-- **Slow generation / GPU idle** — model didn't fit in VRAM and layers spilled
-  to CPU. Use a smaller quant (Q4_K_M) or lower `-ngl`. Watch VRAM pressure in
-  Activity Monitor → GPU tab (or `sudo powermetrics --samplers gpu_power`).
-- **Build fails on `glslc not found` (Vulkan)** — install the LunarG SDK or
-  `brew install shaderc`, then re-run `./build-vulkan.sh`.
-- **First token is slow on Metal** — first run compiles Metal shaders; later
-  runs are faster.
-- **`lms` / LM Studio integration** — not possible: these builds speak the
-  OpenAI-compatible HTTP API, while `lms`/`lmstudio-js` speak LM Studio's
-  proprietary WebSocket protocol to the (Apple-Silicon-only) desktop app. Any
-  OpenAI-compatible client works with `llama-server`, though.
+Both builds default to llama.cpp release **`b13605`**, the last one tested with
+this kit (with Vulkan SDK 1.4.370.0). The default lives in `common.sh`.
 
-## Notes
+To build something newer, then confirm it still behaves:
 
-- Scripts build from upstream `ggml-org/llama.cpp` by default so you get tags
-  and fixes as they land; set `LLAMA_REPO=https://github.com/CAND3REL/llama.cpp`
-  to build from the fork instead.
-- Nothing here needs `sudo`; everything lives under `~/llama-macos-intel/` and
-  this directory. To uninstall, delete both.
+```bash
+LLAMA_REF=master ./build-vulkan.sh && ./selftest.sh vulkan
+LLAMA_REF=master ./build-metal.sh  && ./selftest.sh metal
+```
+
+If a self-test fails, run the build script again without `LLAMA_REF` to go
+back to the tested release. `LLAMA_REPO=<url>` builds from a fork.
+
+Earlier versions of this kit pinned the Vulkan build to `b8142`, because later
+builds produced gibberish through MoltenVK on Intel Macs with AMD GPUs
+([#20029](https://github.com/ggml-org/llama.cpp/issues/20029),
+[#20104](https://github.com/ggml-org/llama.cpp/issues/20104), both closed
+upstream without a code fix). With the MoltenVK in Vulkan SDK 1.4.370.0 the
+problem no longer reproduces on the Radeon Pro 5600M, and `b8142` no longer
+compiles with that SDK's shader compiler, so the pin has been removed.
+
+## 9. Troubleshooting
+
+- **`selftest.sh metal` fails, or Metal output is nonsense.** You are running
+  without the two settings in section 3. Start through `llama.sh`, and check
+  `LLAMA_INTEL_METAL_FIXES` is not set to `0`.
+- **`selftest.sh vulkan` fails with wrong output.** Update MoltenVK by running
+  `./get-vulkan-sdk.sh` again, rebuild, and retest. The upstream reports also
+  list turning flash attention off (`-fa off`) as a workaround.
+- **Vulkan programs stop with "Library not loaded".** Rebuild with
+  `./build-vulkan.sh`, which records the SDK's library folder in the programs.
+- **`--list-devices` shows no Vulkan GPU.** The MoltenVK driver is not being
+  found. Check that `~/llama-macos-intel/env-vulkan.sh` exists and points at a
+  `MoltenVK_icd.json` that is still there, or run `./build-vulkan.sh` again.
+- **Vulkan is much slower than the table above.** The model is probably being
+  split across both GPUs. Check `./llama.sh vulkan --list-devices` and pass
+  `--device <the AMD entry>`.
+- **Generation is slow with a large model.** It did not fit in VRAM. Use a
+  smaller quantization, a smaller context (`-c 4096`), or fewer GPU layers.
+- **`lms` or LM Studio integration.** Not possible: `lms` and `lmstudio-js`
+  speak LM Studio's own WebSocket protocol to the desktop app, which does not
+  run on Intel Macs. Any OpenAI-compatible client works with `llama-server`.
+
+## Uninstalling
+
+Nothing is installed system-wide. Delete `~/llama-macos-intel/` (builds,
+tools, models), `~/VulkanSDK/` (the Vulkan SDK), and this folder.

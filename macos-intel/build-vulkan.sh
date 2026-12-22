@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
 # Build llama.cpp with the Vulkan backend (via MoltenVK) on an Intel Mac.
 #
-# IMPORTANT: this pins llama.cpp to release tag b8142. Builds after b8142 have a
-# known regression that makes Vulkan on Intel Macs (incl. the Radeon Pro 5600M)
-# produce gibberish output. Upstream closed the reports without a fix:
-#   https://github.com/ggml-org/llama.cpp/issues/20029  (closed as stale)
-#   https://github.com/ggml-org/llama.cpp/issues/20104  (closed as duplicate)
-# To try a newer version anyway: LLAMA_VULKAN_REF=master ./build-vulkan.sh
-# and then run ./selftest.sh vulkan to see whether its output is sane.
+# Needs a Vulkan toolchain: run ./get-vulkan-sdk.sh first.
+#
+# History, in case you meet old advice: during 2026, llama.cpp builds after
+# b8142 produced gibberish through MoltenVK on Intel Macs with AMD GPUs
+# (ggml-org/llama.cpp issues 20029 and 20104, both closed without a code fix),
+# and earlier versions of this kit pinned b8142. With the MoltenVK shipped in
+# Vulkan SDK 1.4.370.0 the problem no longer reproduces on a Radeon Pro 5600M,
+# and b8142 no longer compiles with that SDK's shader compiler, so the pin is
+# gone. Always run ./selftest.sh vulkan after building a new version.
 #
 # Overridable environment variables:
 #   LLAMA_WORKSPACE   where sources/builds/models live (default: ~/llama-macos-intel)
 #   LLAMA_REPO        git repo to build from           (default: upstream ggml-org/llama.cpp)
-#   LLAMA_VULKAN_REF  git branch/tag to build          (default: b8142, see above)
+#   LLAMA_REF         branch, tag or commit to build   (default: the tested release in common.sh)
+#   LLAMA_VULKAN_REF  same, for this build only
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$HERE/common.sh"
 
 REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp}"
-REF="${LLAMA_VULKAN_REF:-b8142}"
+REF="${LLAMA_VULKAN_REF:-${LLAMA_REF:-$DEFAULT_REF}}"
 SRC="$ROOT/src-vulkan"
 ENV_FILE="$ROOT/env-vulkan.sh"
 
@@ -88,7 +91,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Clone at the pinned ref and build.
+# Fetch the source and build.
 # ---------------------------------------------------------------------------
 fetch_source "$REPO" "$REF" "$SRC"
 
@@ -120,7 +123,7 @@ export VK_DRIVER_FILES="$ICD"
 export $LIBVAR="$LIBDIR\${$LIBVAR:+:\$$LIBVAR}"
 EOF
 
-say "Done. Vulkan build (pinned to $REF) is at: $BIN"
+say "Done. Vulkan build ($REF) is at: $BIN"
 say "Check the GPU is detected:   ./llama.sh vulkan --list-devices"
 say "Check the output is correct: ./selftest.sh vulkan     (needs a .gguf in $ROOT/models)"
 say "Then start chatting:         ./llama.sh vulkan -m <model.gguf>   (WebUI on http://127.0.0.1:8080)"

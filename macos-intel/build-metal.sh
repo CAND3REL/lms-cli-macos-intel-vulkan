@@ -9,14 +9,15 @@
 # Overridable environment variables:
 #   LLAMA_WORKSPACE  where sources/builds/models live (default: ~/llama-macos-intel)
 #   LLAMA_REPO       git repo to build from          (default: upstream ggml-org/llama.cpp)
-#   LLAMA_METAL_REF  git branch/tag to build         (default: master)
+#   LLAMA_REF        branch, tag or commit to build  (default: the tested release in common.sh)
+#   LLAMA_METAL_REF  same, for this build only
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "$HERE/common.sh"
 
 REPO="${LLAMA_REPO:-https://github.com/ggml-org/llama.cpp}"
-REF="${LLAMA_METAL_REF:-master}"
+REF="${LLAMA_METAL_REF:-${LLAMA_REF:-$DEFAULT_REF}}"
 SRC="$ROOT/src-metal"
 
 require_build_tools
@@ -42,7 +43,7 @@ build_tools "$SRC/build"
 BIN="$SRC/build/bin/llama-server"
 [[ -x "$BIN" ]] || die "Build finished but $BIN is missing. Check the output above."
 
-say "Done. Metal build is at: $BIN"
+say "Done. Metal build ($REF) is at: $BIN"
 say "Check the GPU is detected:   ./llama.sh metal --list-devices"
 say "Check the output is correct: ./selftest.sh metal      (needs a .gguf in $ROOT/models)"
 say "Then start chatting:         ./llama.sh metal -m <model.gguf>   (WebUI on http://127.0.0.1:8080)"

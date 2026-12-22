@@ -133,13 +133,13 @@ PAGE = """<!doctype html>
   .dis{color:#5f6368}
 </style></head><body>
 <h1>llamactl</h1>
-<p class="sub">Metal ⇄ Vulkan switcher for llama.cpp on Intel Macs</p>
+<p class="sub">Vulkan ⇄ Metal switcher for llama.cpp on Intel Macs</p>
 
 <fieldset><legend>Backend</legend>
+  <label class="radio"><input type="radio" name="backend" value="vulkan"> Vulkan (MoltenVK), fastest on AMD
+    <span id="vulkan-missing" class="dis"></span></label>
   <label class="radio"><input type="radio" name="backend" value="metal"> Metal
     <span id="metal-missing" class="dis"></span></label>
-  <label class="radio"><input type="radio" name="backend" value="vulkan"> Vulkan (MoltenVK)
-    <span id="vulkan-missing" class="dis"></span></label>
 </fieldset>
 
 <fieldset><legend>Model (.gguf files in the workspace models/ folder)</legend>

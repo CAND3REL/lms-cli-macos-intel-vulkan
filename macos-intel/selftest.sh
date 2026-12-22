@@ -43,13 +43,25 @@ OUT="$("$BIN" -m "$MODEL" -ngl 999 -c 2048 -n 24 --temp 0 -no-cnv -p "$PROMPT" \
   || die "The test run failed to start or crashed. See $LOG"
 
 echo "    $OUT" | tr '\n' ' '; echo
-SPEED="$(grep -E " eval time" "$LOG" | tail -1 \
-          | sed -E 's/.*, +([0-9.]+) tokens per second.*/\1/' || true)"
 
-if echo "$OUT" | grep -qi "paris"; then
-  say "PASS: $BACKEND output is correct (generation speed: ${SPEED:-?} tokens/s)"
-else
-  die "FAIL: $BACKEND produced wrong output (expected the answer to mention Paris).
+case "$OUT" in
+  *[Pp]aris*)
+    say "PASS: $BACKEND output is correct"
+    ;;
+  *)
+    die "FAIL: $BACKEND produced wrong output (expected the answer to mention Paris).
   The backend is computing garbage on this machine. See BUILD-macos-intel.md,
   'Troubleshooting', and the full log at $LOG"
+    ;;
+esac
+
+# Speed, measured by llama-bench after a warm-up (the first few tokens of any
+# run are slow while the GPU compiles its shaders, so timing a short
+# generation would be misleading).
+BENCH="$ROOT/src-$BACKEND/build/bin/llama-bench"
+if [[ -x "$BENCH" ]]; then
+  say "Measuring speed: pp512 = reading a prompt, tg128 = generating (tokens per second)"
+  # shellcheck disable=SC2046
+  "$BENCH" -m "$MODEL" -ngl 99 -r 2 $(bench_flags "$BACKEND" "$BENCH") 2>> "$LOG" \
+    | grep -E '^\|' || say "Benchmark did not produce a result. See $LOG"
 fi
