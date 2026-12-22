@@ -11,8 +11,8 @@ Pro 5600M 8 GB, macOS 15.7.3). Measured there with a small test model
 
 | Backend | Reading a prompt (pp512) | Generating (tg128) | |
 |---|---:|---:|---|
-| **Vulkan** (via MoltenVK) | 1054 | 117 | Recommended |
-| **Metal** | 154 | 87 | Works, with two settings the launcher applies for you |
+| **Vulkan** (via MoltenVK) | 1022 | 115 | Recommended |
+| **Metal** | 143 | 81 | Works, with two settings the launcher applies for you |
 | CPU only | 208 | 26 | For comparison |
 
 Larger models are slower on every backend. Run `./selftest.sh` to measure the
@@ -118,7 +118,7 @@ GPU. Both were measured on the Radeon Pro 5600M, in the March 2026 release
    CPU). Model weights are memory-mapped by default, which is free on Apple
    Silicon's unified memory, but on a discrete card they stay in system RAM
    and are re-sent to the card on every step. Loading them into VRAM
-   (`--load-mode none`; `--no-mmap` in older versions) gives 87 tokens/s.
+   (`--load-mode none`; `--no-mmap` in older versions) gives over 80 tokens/s.
 
 `llama.sh`, `selftest.sh` and `llamactl.py` apply both settings automatically
 on Intel Macs. If you run a program from `src-metal/build/bin/` directly, set

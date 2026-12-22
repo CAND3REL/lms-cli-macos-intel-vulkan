@@ -261,6 +261,15 @@ def main():
     if not LLAMA_SH.exists():
         raise SystemExit(f"llama.sh not found next to this script ({LLAMA_SH})")
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    # Closing the terminal or killing the panel must not leave llama-server
+    # running in the background: route those signals through the same
+    # clean-up path as Ctrl-C.
+    def _shutdown(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGHUP, _shutdown)
+
     server = ThreadingHTTPServer(("127.0.0.1", PANEL_PORT), Handler)
     print(f"llamactl panel:  http://127.0.0.1:{PANEL_PORT}")
     print(f"chat WebUI:      http://127.0.0.1:{SERVER_PORT}  (once a model is started)")
