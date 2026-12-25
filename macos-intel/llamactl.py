@@ -133,13 +133,13 @@ PAGE = """<!doctype html>
   .dis{color:#5f6368}
 </style></head><body>
 <h1>llamactl</h1>
-<p class="sub">Metal ⇄ Vulkan switcher for llama.cpp on Intel Macs</p>
+<p class="sub">Vulkan ⇄ Metal switcher for llama.cpp on Intel Macs</p>
 
 <fieldset><legend>Backend</legend>
+  <label class="radio"><input type="radio" name="backend" value="vulkan"> Vulkan (MoltenVK), fastest on AMD
+    <span id="vulkan-missing" class="dis"></span></label>
   <label class="radio"><input type="radio" name="backend" value="metal"> Metal
     <span id="metal-missing" class="dis"></span></label>
-  <label class="radio"><input type="radio" name="backend" value="vulkan"> Vulkan (MoltenVK)
-    <span id="vulkan-missing" class="dis"></span></label>
 </fieldset>
 
 <fieldset><legend>Model (.gguf files in the workspace models/ folder)</legend>
@@ -261,6 +261,15 @@ def main():
     if not LLAMA_SH.exists():
         raise SystemExit(f"llama.sh not found next to this script ({LLAMA_SH})")
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    # Closing the terminal or killing the panel must not leave llama-server
+    # running in the background: route those signals through the same
+    # clean-up path as Ctrl-C.
+    def _shutdown(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGHUP, _shutdown)
+
     server = ThreadingHTTPServer(("127.0.0.1", PANEL_PORT), Handler)
     print(f"llamactl panel:  http://127.0.0.1:{PANEL_PORT}")
     print(f"chat WebUI:      http://127.0.0.1:{SERVER_PORT}  (once a model is started)")
