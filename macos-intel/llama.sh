@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launch llama-server with either the Metal or the Vulkan build.
 #
-#   ./llama.sh metal  -m ~/llama-macos-intel/models/some-model.gguf
+#   ./llama.sh vulkan                      serve every model in the models folder
 #   ./llama.sh vulkan -m ~/llama-macos-intel/models/some-model.gguf
 #   ./llama.sh metal  --list-devices
 #
@@ -67,6 +67,13 @@ has_flag --port                              || ARGS+=(--port "$PORT")
 has_flag -ngl --gpu-layers --n-gpu-layers    || ARGS+=(-ngl 999)
 # Many models default to a context far larger than an 8 GB card can hold.
 has_flag -c --ctx-size                       || ARGS+=(-c 8192)
+# No model named: serve every .gguf in the models folder ("router" mode). The
+# chat WebUI then offers a model picker and each model is loaded on demand.
+# One model at a time, so that switching frees the card's memory first.
+if ! has_flag -m --model -mu --model-url -hf -hfr --hf-repo --models-dir --models-preset; then
+  mkdir -p "$ROOT/models"
+  ARGS+=(--models-dir "$ROOT/models" --models-max 1)
+fi
 
 # Report the port actually in effect (caller may have passed their own --port).
 prev=""
