@@ -2,8 +2,9 @@
 
 This kit builds **llama.cpp**, the inference engine LM Studio wraps, with GPU
 acceleration on an **Intel Mac with an AMD GPU**. You get two interchangeable
-engine builds, a chat WebUI, and a small panel for switching between them. It
-needs no Homebrew and no admin rights.
+engine builds and **Llama Chat**, a double-click Mac app that runs the engine
+and shows its chat interface with a model picker. It needs no Homebrew and no
+admin rights.
 
 It was built and tested on a 2019 16-inch MacBook Pro (8-core Core i9, Radeon
 Pro 5600M 8 GB, macOS 15.7.3). Measured there with a small test model
@@ -34,6 +35,8 @@ macos-intel/
 ├── get-vulkan-sdk.sh      installs the LunarG Vulkan SDK with MoltenVK
 ├── build-vulkan.sh        builds llama.cpp with the Vulkan backend
 ├── build-metal.sh         builds llama.cpp with the Metal backend
+├── build-app.sh           builds Llama Chat.app, a double-click app around the chat
+├── app/                   the app's source (Swift)
 ├── llama.sh               launcher: ./llama.sh vulkan|metal [server options]
 ├── selftest.sh            checks a backend's output is correct, and its speed
 ├── llamactl.py            local web panel to switch backends and models
@@ -54,11 +57,43 @@ cd macos-intel
 # put a .gguf model in ~/llama-macos-intel/models/  (see "Get a model")
 
 ./selftest.sh vulkan      # confirms correct output and prints the speed
-./llama.sh vulkan -m ~/llama-macos-intel/models/<your-model>.gguf
+./build-app.sh            # builds Llama Chat.app into ~/Applications
 ```
 
-Then open <http://127.0.0.1:8080> for the chat WebUI. To build the Metal
-variant as well, run `./build-metal.sh`.
+Then open **Llama Chat** from the Applications folder in your home folder, or
+from Spotlight. To build the Metal variant as well, run `./build-metal.sh`.
+
+## The Llama Chat app
+
+`./build-app.sh` builds a small native Mac app, `~/Applications/Llama Chat.app`.
+Opening it:
+
+- starts the engine (Vulkan unless you choose otherwise) serving every `.gguf`
+  in `~/llama-macos-intel/models/`;
+- shows llama.cpp's chat interface in its own window, with a model picker in
+  the message box. A model is loaded when you first use it, and one model is
+  kept loaded at a time so that switching frees the card's memory;
+- stops the engine when you quit or close the window.
+
+The **Engine** menu switches between Vulkan and Metal, restarts the engine,
+opens the models folder, and shows the engine log. After adding a model to the
+folder, choose **Engine > Restart Engine** so it appears in the picker.
+
+It is a window around the same server the rest of this guide describes, so
+while it is open the OpenAI-compatible API is at `http://127.0.0.1:8080/v1`
+for any other client. If a server is already running on that port (started
+from Terminal or the switcher panel), the app uses it and leaves it running
+when you quit.
+
+The app keeps its own copy of the launcher, so rebuild it with `./build-app.sh`
+after updating the kit. It is signed for this Mac only. To check it from
+Terminal, run it with `--selftest`: it sends a test message through its own
+window, saves pictures of the result in `~/llama-macos-intel/logs/`, and quits.
+
+    ~/Applications/Llama\ Chat.app/Contents/MacOS/LlamaChat --selftest
+
+It does not search for or download models. Put the files in the models folder
+yourself (see "Get a model").
 
 ## 1. Prerequisites
 
@@ -152,15 +187,19 @@ the context. Larger models need some layers left on the CPU (`-ngl 30` instead
 of the default 999) and will be slower. This sizing is arithmetic, not a
 measurement: only the small test model has been benchmarked with this kit.
 
-## 5. Run it
+## 5. Run it from Terminal
+
+The app above is the easy way. The launcher underneath it works on its own:
 
 ```bash
-./llama.sh vulkan -m ~/llama-macos-intel/models/<model>.gguf
+./llama.sh vulkan                                            # every model in the folder
+./llama.sh vulkan -m ~/llama-macos-intel/models/<model>.gguf # one model, loaded at once
 ./llama.sh metal  -m ~/llama-macos-intel/models/<model>.gguf
 ```
 
-Open **<http://127.0.0.1:8080>** for the chat WebUI. The same server also
-speaks the OpenAI-compatible API on that port.
+Open **<http://127.0.0.1:8080>** in a browser for the same chat interface. The
+server also speaks the OpenAI-compatible API on that port. With no model named
+it serves every model in the folder and the chat page offers a picker.
 
 The launcher adds these defaults unless you pass your own:
 `--host 127.0.0.1 --port 8080 -ngl 999 -c 8192` (all layers on the GPU, an
@@ -174,6 +213,8 @@ shaders.
 
 The backend is fixed when `llama-server` starts, so the chat WebUI cannot
 switch it. The switch sits one level up.
+
+**In the app:** choose **Engine > Vulkan** or **Engine > Metal**.
 
 **In the browser:** run the control panel and open **<http://127.0.0.1:8090>**.
 
@@ -242,6 +283,16 @@ compiles with that SDK's shader compiler, so the pin has been removed.
   `--device <the AMD entry>`.
 - **Generation is slow with a large model.** It did not fit in VRAM. Use a
   smaller quantization, a smaller context (`-c 4096`), or fewer GPU layers.
+- **On Metal, the first reply after a while takes about 30 seconds.** Seen
+  twice on the test machine on the first Metal model load of the day, then not
+  again. The cause was not found. The chat shows "Processing…" meanwhile and
+  the reply is correct. Vulkan did not show it.
+- **Llama Chat shows "The engine has not been built yet".** Build that engine
+  (`./build-vulkan.sh` or `./build-metal.sh`), then choose
+  **Engine > Restart Engine**.
+- **Llama Chat shows "The engine stopped" or "did not start".** Choose
+  **Engine > Show Engine Log**. The same log is
+  `~/llama-macos-intel/logs/app-engine.log`.
 - **`lms` or LM Studio integration.** Not possible: `lms` and `lmstudio-js`
   speak LM Studio's own WebSocket protocol to the desktop app, which does not
   run on Intel Macs. Any OpenAI-compatible client works with `llama-server`.
@@ -249,4 +300,8 @@ compiles with that SDK's shader compiler, so the pin has been removed.
 ## Uninstalling
 
 Nothing is installed system-wide. Delete `~/llama-macos-intel/` (builds,
-tools, models), `~/VulkanSDK/` (the Vulkan SDK), and this folder.
+tools, models), `~/VulkanSDK/` (the Vulkan SDK), `~/Applications/Llama Chat.app`,
+and this folder. The app's chat history and its engine preference go with
+`defaults delete local.llama-macos-intel.chat` and by deleting the
+`local.llama-macos-intel.chat` folders in `~/Library/WebKit`,
+`~/Library/Caches` and `~/Library/HTTPStorages`.
