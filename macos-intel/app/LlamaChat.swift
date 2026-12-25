@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         window.center()
         window.setFrameAutosaveName("LlamaChatMain")
         window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)   // typing goes to the page straight away
         NSApp.activate(ignoringOtherApps: true)
         log("launched (workspace: \(workspace), port: \(port), self-test: \(selfTest))")
         startEngine()
@@ -458,12 +459,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     private func selfTestSend() {
-        let send = """
+        let type = """
         (function () {
           const box = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
           if (!box) return 'no message box found';
           box.focus();
-          document.execCommand('insertText', false, 'Reply with exactly these words: the engine works');
+          const typed = document.execCommand('insertText', false,
+                                             'Reply with exactly these words: the engine works');
+          const holds = (box.value !== undefined ? box.value : box.innerText).slice(0, 40);
+          return 'typed into <' + box.tagName.toLowerCase() + '> (accepted: ' + typed +
+                 ', it now holds: ' + JSON.stringify(holds) + ')';
+        })()
+        """
+        let send = """
+        (function () {
           const button = [...document.querySelectorAll('button')].find(b =>
             /send/i.test((b.getAttribute('aria-label') || '') + ' ' + b.innerText));
           if (!button) return 'no send button found';
@@ -472,14 +481,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
           return 'message sent';
         })()
         """
-        runScript(send) { outcome in
-            self.log("self-test chat: \(outcome)")
-            guard outcome == "message sent" else { NSApp.terminate(nil); return }
-            // Allow for the model to load and answer.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-                self.runScript("document.body.innerText.slice(-500)") { tail in
-                    self.log("self-test conversation: \(tail.replacingOccurrences(of: "\n", with: " | "))")
-                    self.snapshot("app-snapshot-chat.png") { NSApp.terminate(nil) }
+        runScript(type) { typed in
+            self.log("self-test chat: \(typed)")
+            // Give the page a moment to react to the text before pressing Send.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self.runScript(send) { outcome in
+                    self.log("self-test chat: \(outcome)")
+                    guard outcome == "message sent" else {
+                        self.snapshot("app-snapshot-chat.png") { NSApp.terminate(nil) }
+                        return
+                    }
+                    // Allow for the model to load and answer.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                        self.runScript("document.body.innerText.slice(-500)") { tail in
+                            self.log("self-test conversation: \(tail.replacingOccurrences(of: "\n", with: " | "))")
+                            self.snapshot("app-snapshot-chat.png") { NSApp.terminate(nil) }
+                        }
+                    }
                 }
             }
         }
