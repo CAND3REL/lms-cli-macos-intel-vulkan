@@ -61,7 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenus()
-        webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let configuration = WKWebViewConfiguration()
+        // The self-test sends a message; keep it out of the real chat history.
+        if selfTest { configuration.websiteDataStore = .nonPersistent() }
+        webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -438,35 +441,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     // MARK: - Self-test
+    //
+    // Three steps: describe and photograph the freshly loaded page, type a
+    // message and press Send the way a person would, then photograph the reply.
 
     private func runSelfTest() {
-        let script = """
+        let describe = """
         JSON.stringify({title: document.title,
-                        textareas: document.querySelectorAll('textarea').length,
                         buttons: document.querySelectorAll('button').length,
-                        text: document.body.innerText.slice(0, 400)})
+                        text: document.body.innerText.slice(0, 300)})
         """
+        runScript(describe) { summary in
+            self.log("self-test page: \(summary)")
+            self.snapshot("app-snapshot.png") { self.selfTestSend() }
+        }
+    }
+
+    private func selfTestSend() {
+        let send = """
+        (function () {
+          const box = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+          if (!box) return 'no message box found';
+          box.focus();
+          document.execCommand('insertText', false, 'Reply with exactly these words: the engine works');
+          const button = [...document.querySelectorAll('button')].find(b =>
+            /send/i.test((b.getAttribute('aria-label') || '') + ' ' + b.innerText));
+          if (!button) return 'no send button found';
+          if (button.disabled) return 'the send button is disabled';
+          button.click();
+          return 'message sent';
+        })()
+        """
+        runScript(send) { outcome in
+            self.log("self-test chat: \(outcome)")
+            guard outcome == "message sent" else { NSApp.terminate(nil); return }
+            // Allow for the model to load and answer.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                self.runScript("document.body.innerText.slice(-500)") { tail in
+                    self.log("self-test conversation: \(tail.replacingOccurrences(of: "\n", with: " | "))")
+                    self.snapshot("app-snapshot-chat.png") { NSApp.terminate(nil) }
+                }
+            }
+        }
+    }
+
+    private func runScript(_ script: String, then: @escaping (String) -> Void) {
         webView.evaluateJavaScript(script) { result, error in
             DispatchQueue.main.async {
-                if let summary = result as? String {
-                    self.log("self-test page: \(summary)")
+                then(result as? String ?? "script failed (\(String(describing: error)))")
+            }
+        }
+    }
+
+    private func snapshot(_ name: String, then: @escaping () -> Void) {
+        webView.takeSnapshot(with: nil) { image, _ in
+            DispatchQueue.main.async {
+                let path = self.logsDir + "/" + name
+                if let tiff = image?.tiffRepresentation,
+                   let bitmap = NSBitmapImageRep(data: tiff),
+                   let png = bitmap.representation(using: .png, properties: [:]),
+                   (try? png.write(to: URL(fileURLWithPath: path))) != nil {
+                    self.log("self-test snapshot: \(path)")
                 } else {
-                    self.log("self-test page: could not read it (\(String(describing: error)))")
+                    self.log("self-test snapshot failed: \(name)")
                 }
-                self.webView.takeSnapshot(with: nil) { image, _ in
-                    DispatchQueue.main.async {
-                        let path = self.logsDir + "/app-snapshot.png"
-                        if let tiff = image?.tiffRepresentation,
-                           let bitmap = NSBitmapImageRep(data: tiff),
-                           let png = bitmap.representation(using: .png, properties: [:]),
-                           (try? png.write(to: URL(fileURLWithPath: path))) != nil {
-                            self.log("self-test snapshot: \(path)")
-                        } else {
-                            self.log("self-test snapshot failed")
-                        }
-                        NSApp.terminate(nil)
-                    }
-                }
+                then()
             }
         }
     }
